@@ -1,0 +1,331 @@
+================================================================================
+  SMALKOP IDENTITY — MANUAL DE USO
+  Módulo de autenticación, autorización y gestión de usuarios.
+  FastAPI + PostgreSQL + JWT + React + Tailwind
+================================================================================
+
+
+================================================================================
+  1. CÓMO LEVANTAR EL SISTEMA
+================================================================================
+
+  1.1 Requisitos
+    - Docker y Docker Compose instalados
+    - Puerto 8000 libre (o configurable via docker-compose)
+
+  1.2 Variables de entorno mínimas (.env en la raíz del proyecto)
+
+    DATABASE_URL=postgresql+asyncpg://user:pass@db:5432/smalkop_identity
+    JWT_SECRET_KEY=mi-clave-secreta-super-segura
+    INTERNAL_API_KEY=mi-api-key-interna
+
+  1.3 Inicio rápido
+
+    docker compose up --build
+
+    Tras el primer inicio:
+      - El contenedor de BD se inicializa solo
+      - Alembic ejecuta las migraciones automáticamente
+      - El seed crea los roles, permisos y el admin por defecto
+
+  1.4 Acceso
+
+    URL:          http://localhost:8000
+    API docs:     http://localhost:8000/docs (Swagger UI)
+    Admin login:  admin@smalkop.com / Admin123! (configurable en .env)
+
+
+================================================================================
+  2. PANEL WEB — GUÍA DE USO
+================================================================================
+
+  2.1 Pantalla de Login
+    - Ruta: /
+    - Ingresá email y contraseña
+    - Botón "Iniciar sesión" → redirige al dashboard según permisos
+    - Links a "Registrarse" y "Olvidé mi contraseña"
+
+  2.2 Registro de nuevo usuario
+    - Ruta: /register
+    - Campos obligatorios: nombre completo, email, cédula, contraseña
+    - Campo opcional: teléfono
+    - Al registrarse se asigna rol "operator" por defecto
+    - Se envía email de verificación (si hay Resend configurado)
+    - Hasta verificar el email, el usuario queda pendiente
+
+  2.3 Recuperación de contraseña
+    - Ruta: /forgot-password
+    - Ingresar email → se envía link de reseteo (o se logea si no hay email provider)
+    - El link contiene un token que expira en 30 minutos
+
+  ────────────────────────────────────────────────────────────────────────────
+  SECCIÓN DE USUARIO (visible para usuarios con permisos de autoservicio)
+  ────────────────────────────────────────────────────────────────────────────
+
+  2.4 Mi Perfil
+    - Ruta: /user/profile
+    - Ver y editar: nombre completo, email, cédula, RUC, teléfono
+    - Guarda cambios con el botón "Guardar cambios"
+
+  2.5 Cambiar Contraseña
+    - Ruta: /user/change-password
+    - Requiere: contraseña actual, nueva contraseña, confirmar
+    - Al cambiar, se revocan todas las sesiones activas
+
+  2.6 Mis Sesiones
+    - Ruta: /user/sessions
+    - Lista todas las sesiones activas del usuario
+    - Muestra: fecha de creación, expiración, dispositivo
+    - Botón "Revocar" para cerrar sesión específica
+
+  ────────────────────────────────────────────────────────────────────────────
+  PANEL DE ADMINISTRACIÓN (visible para usuarios con permisos admin)
+  ────────────────────────────────────────────────────────────────────────────
+
+  2.7 Dashboard
+    - Ruta: /admin
+    - Tarjetas con resumen: total usuarios, roles, sesiones activas, logs de auditoría
+
+  2.8 Gestión de Usuarios
+    - Ruta: /admin/users
+    - Tabla paginada con búsqueda por nombre, email o cédula
+    - Click en un usuario → detalle con:
+      * Edición de datos personales
+      * Cambio de estado (active / suspended / pending_verification)
+      * Asignación de roles (checkboxes)
+    - Guarda cambios con "Guardar cambios"
+
+  2.9 Gestión de Roles
+    - Ruta: /admin/roles
+    - Lista todos los roles del sistema con sus permisos
+    - Click en un rol → detalle con:
+      * Edición de nombre y descripción
+      * Toggle de permisos (on/off)
+      * NOTA: roles del sistema (is_system=True, ej: admin) no se pueden editar
+    - Botón "Nuevo rol" para crear roles personalizados
+
+  2.10 Sesiones del Sistema
+    - Ruta: /admin/sessions
+    - Lista todas las sesiones activas de todos los usuarios
+    - Botón "Revocar" para cerrar cualquier sesión
+
+  2.11 Auditoría
+    - Ruta: /admin/audit-logs
+    - Tabla con todos los eventos del sistema
+    - Filtros: tipo de evento, usuario, rango de fechas
+    - Columnas: evento, usuario, IP, fecha, metadatos
+
+
+================================================================================
+  3. API REST — EJEMPLOS DE USO (curl)
+================================================================================
+
+  ─── 3.1 Health Check ───────────────────────────────────────────────────────
+
+    curl http://localhost:8000/health
+
+    Respuesta:
+      { "status": "ok", "service": "Smalkop Identity" }
+
+  ─── 3.2 Registro ───────────────────────────────────────────────────────────
+
+    curl -X POST http://localhost:8000/auth/register \
+      -H "Content-Type: application/json" \
+      -d '{
+        "full_name": "Juan Pérez",
+        "email": "juan@ejemplo.com",
+        "cedula": "1234567",
+        "password": "Segura123!"
+      }'
+
+  ─── 3.3 Login ──────────────────────────────────────────────────────────────
+
+    curl -X POST http://localhost:8000/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{ "email": "juan@ejemplo.com", "password": "Segura123!" }'
+
+    Respuesta:
+      {
+        "access_token": "eyJ...",
+        "refresh_token": "eyJ...",
+        "token_type": "bearer",
+        "expires_in": 900
+      }
+
+  ─── 3.4 Obtener perfil propio ─────────────────────────────────────────────
+
+    curl http://localhost:8000/users/me \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.5 Obtener permisos del usuario ──────────────────────────────────────
+
+    curl http://localhost:8000/users/me/permissions \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.6 Cambiar contraseña propia ─────────────────────────────────────────
+
+    curl -X PUT http://localhost:8000/users/me/password \
+      -H "Authorization: Bearer eyJ..." \
+      -H "Content-Type: application/json" \
+      -d '{
+        "current_password": "Segura123!",
+        "new_password": "NuevaSegura456!"
+      }'
+
+  ─── 3.7 Listar usuarios (admin) ──────────────────────────────────────────
+
+    curl "http://localhost:8000/users?skip=0&limit=10&search=juan" \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.8 Actualizar usuario (admin) ───────────────────────────────────────
+
+    curl -X PATCH http://localhost:8000/users/USER_ID \
+      -H "Authorization: Bearer eyJ..." \
+      -H "Content-Type: application/json" \
+      -d '{ "full_name": "Juan Carlos Pérez", "status": "active" }'
+
+  ─── 3.9 Crear rol (admin) ───────────────────────────────────────────────
+
+    curl -X POST http://localhost:8000/roles \
+      -H "Authorization: Bearer eyJ..." \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "soporte",
+        "description": "Soporte técnico",
+        "permission_ids": ["perm-uuid-1", "perm-uuid-2"]
+      }'
+
+  ─── 3.10 Listar sesiones activas (admin) ─────────────────────────────────
+
+    curl "http://localhost:8000/sessions?user_id=all" \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.11 Revocar sesión ──────────────────────────────────────────────────
+
+    curl -X DELETE http://localhost:8000/sessions/SESSION_ID \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.12 Ver logs de auditoría (admin) ──────────────────────────────────
+
+    curl "http://localhost:8000/audit/logs?event_type=user_logged_in&skip=0&limit=20" \
+      -H "Authorization: Bearer eyJ..."
+
+  ─── 3.13 Refresh token ───────────────────────────────────────────────────
+
+    curl -X POST http://localhost:8000/auth/refresh \
+      -H "Content-Type: application/json" \
+      -d '{ "refresh_token": "eyJ..." }'
+
+  ─── 3.14 Logout ─────────────────────────────────────────────────────────
+
+    curl -X POST http://localhost:8000/auth/logout \
+      -H "Authorization: Bearer eyJ..." \
+      -H "Content-Type: application/json" \
+      -d '{ "refresh_token": "eyJ..." }'
+
+  ─── 3.15 Verificación interna entre módulos ─────────────────────────────
+
+    curl -X POST http://localhost:8000/internal/verify-token \
+      -H "X-Smalkop-Internal-Api-Key: mi-api-key-interna" \
+      -H "Content-Type: application/json" \
+      -d '{ "access_token": "eyJ..." }'
+
+
+================================================================================
+  4. ROLES Y PERMISOS — REFERENCIA RÁPIDA
+================================================================================
+
+  Roles predefinidos:
+
+    admin     → acceso completo al sistema (todos los permisos)
+    manager   → permisos de lectura/escritura operativos + auditoría
+    operator  → permisos de ERP + autoservicio
+    auditor   → solo lectura de logs + autoservicio
+
+  Permisos disponibles (15):
+
+    admin.access       → acceso total al sistema (solo rol admin)
+    users.manage       → CRUD de usuarios
+    roles.manage       → CRUD de roles y permisos
+    erp.read           → lectura de datos ERP
+    erp.write          → escritura de datos ERP
+    audit.read         → leer logs de auditoría
+    audit.write        → escribir eventos de auditoría
+    audit.export       → exportar logs de auditoría
+    monitor.read       → leer datos de monitoreo
+    monitor.write      → configurar monitoreo
+    backup.read        → leer estado de backups
+    backup.write       → ejecutar y gestionar backups
+    self.profile       → ver/editar perfil propio
+    self.sessions      → gestionar sesiones propias
+    self.password      → cambiar contraseña propia
+
+  Un usuario puede tener múltiples roles. Los permisos se acumulan.
+
+
+================================================================================
+  5. TIPOS DE ESTADO DE USUARIO
+================================================================================
+
+  active              → puede iniciar sesión normalmente
+  suspended           → no puede iniciar sesión (login denegado)
+  pending_verification → se registró pero no verificó email
+
+  Para activar un usuario pendiente desde admin:
+    PATCH /users/{user_id} → status: "active"
+
+  Para suspender un usuario:
+    PATCH /users/{user_id} → status: "suspended"
+
+
+================================================================================
+  6. FLUJO DE REFRESH TOKEN (para desarrolladores de frontend)
+================================================================================
+
+  1. El login devuelve access_token (15 min) y refresh_token (7 días)
+  2. El frontend usa access_token para todas las requests
+  3. Cuando el servidor responde 401, el interceptor de Axios:
+     a. Toma el refresh_token almacenado
+     b. POST /auth/refresh → obtiene nuevo access_token
+     c. Reintenta la request original con el nuevo token
+     d. Si el refresh también falla → redirige a login
+  4. El refresh token tiene rotation: cada refresh invalida el anterior
+  5. En logout se revoca el refresh token activo
+
+
+================================================================================
+  7. FRENTE A ERRORES COMUNES
+================================================================================
+
+  Síntoma                    Causa probable               Solución
+  ────────────────────────── ──────────────────────────── ──────────────────────
+  401 en login               Credenciales incorrectas     Verificar email/pass
+  401 en login               Usuario pending/suspended    Activar desde admin
+  403 en endpoint            Falta permiso                Asignar rol adecuado
+  429 Too Many Requests      Rate limit superado          Esperar un minuto
+  422 en POST                Datos inválidos              Revisar formato JSON
+  500 Internal Server Error  Error interno o de BD        Revisar logs del server
+  Conexión rechazada         Docker no corriendo          docker compose up
+  BD no disponible           Postgres no iniciado         Esperar healthcheck
+
+
+================================================================================
+  8. CONSEJOS DE ADMINISTRACIÓN
+================================================================================
+
+  - El admin por defecto tiene todos los permisos. Cambiar su contraseña
+    luego del primer inicio.
+  - Los roles "admin", "manager", "operator" y "auditor" son del sistema
+    (is_system=True). No se pueden eliminar ni modificar desde la API.
+  - Crear roles personalizados para necesidades específicas del negocio.
+  - Revisar periódicamente los logs de auditoría para detectar actividad
+    sospechosa.
+  - Las sesiones expiradas (7 días) se limpian automáticamente al hacer
+    refresh o login.
+  - El rate limit de login (5 intentos/minuto por IP) protege contra
+    ataques de fuerza bruta. Ajustable via RATE_LIMIT_LOGIN_PER_MINUTE.
+
+
+================================================================================
+  FIN DEL MANUAL DE USO
+================================================================================
